@@ -16,6 +16,7 @@ import com.billing.admin.dto.ExchangeItemData;
 import com.billing.admin.dto.ExchangeProductData;
 import com.billing.admin.dto.ExchangeReportRow;
 import com.billing.admin.dto.ExchangeSaveRequest;
+import com.billing.admin.dto.LoyaltyCustomerData;
 import com.billing.admin.dto.PaymentChangeRow;
 import com.billing.admin.dto.PaymentInfoData;
 import com.billing.admin.dto.PaymentUpdateRequest;
@@ -47,13 +48,17 @@ public class AdminService {
         addIntColumn("barcode_per_row", 1);
         addIntColumn("barcode_width_mm", 50);
         addIntColumn("barcode_height_mm", 30);
+        addCompanyColumn("loyalty_enabled", "tinyint NOT NULL DEFAULT 0");
+        addCompanyColumn("loyalty_percent", "double(10,3) NOT NULL DEFAULT 0.000");
     }
 
     public CompanyDetailsData company() {
         List<CompanyDetailsData> rows = jdbcTemplate.query(
                 "SELECT id, shop_name, address, gstin, print_type, printer_name, bank_details, barcode_printer, " +
                         "IFNULL(barcode_per_row, 1) AS barcode_per_row, IFNULL(barcode_width_mm, 50) AS barcode_width_mm, " +
-                        "IFNULL(barcode_height_mm, 30) AS barcode_height_mm FROM company_details LIMIT 1",
+                        "IFNULL(barcode_height_mm, 30) AS barcode_height_mm, " +
+                        "IFNULL(loyalty_enabled, 0) AS loyalty_enabled, IFNULL(loyalty_percent, 0) AS loyalty_percent " +
+                        "FROM company_details LIMIT 1",
                 (rs, i) -> {
                     CompanyDetailsData data = new CompanyDetailsData();
                     data.setId(rs.getLong("id"));
@@ -67,6 +72,8 @@ public class AdminService {
                     data.setBarcodePerRow(clamp(rs.getInt("barcode_per_row"), 1, 12, 1));
                     data.setBarcodeWidthMm(clamp(rs.getInt("barcode_width_mm"), 20, 210, 50));
                     data.setBarcodeHeightMm(clamp(rs.getInt("barcode_height_mm"), 15, 150, 30));
+                    data.setLoyaltyEnabled(rs.getInt("loyalty_enabled"));
+                    data.setLoyaltyPercent(rs.getDouble("loyalty_percent"));
                     return data;
                 }
         );
@@ -82,6 +89,8 @@ public class AdminService {
             empty.setBarcodePerRow(1);
             empty.setBarcodeWidthMm(50);
             empty.setBarcodeHeightMm(30);
+            empty.setLoyaltyEnabled(0);
+            empty.setLoyaltyPercent(0d);
             return empty;
         }
         return rows.get(0);
@@ -108,18 +117,48 @@ public class AdminService {
         int barcodePerRow = clamp(request.getBarcodePerRow(), 1, 12, 1);
         int barcodeWidthMm = clamp(request.getBarcodeWidthMm(), 20, 210, 50);
         int barcodeHeightMm = clamp(request.getBarcodeHeightMm(), 15, 150, 30);
+        int loyaltyEnabled = request.getLoyaltyEnabled() != null && request.getLoyaltyEnabled() == 1 ? 1 : 0;
+        double loyaltyPercent = clampPercent(request.getLoyaltyPercent());
+        if (loyaltyEnabled == 1 && loyaltyPercent <= 0) {
+            throw new RuntimeException("Enter loyalty % from the bill");
+        }
         Long id = jdbcTemplate.query("SELECT id FROM company_details LIMIT 1", rs -> rs.next() ? rs.getLong(1) : null);
         if (id != null) {
             jdbcTemplate.update(
-                    "UPDATE company_details SET shop_name=?, address=?, gstin=?, print_type=?, printer_name=?, bank_details=?, barcode_printer=?, barcode_per_row=?, barcode_width_mm=?, barcode_height_mm=? WHERE id=?",
-                    shopName, address, gstin, printType, printerName, bankDetails, barcodePrinter, barcodePerRow, barcodeWidthMm, barcodeHeightMm, id
+                    "UPDATE company_details SET shop_name=?, address=?, gstin=?, print_type=?, printer_name=?, bank_details=?, barcode_printer=?, barcode_per_row=?, barcode_width_mm=?, barcode_height_mm=?, loyalty_enabled=?, loyalty_percent=? WHERE id=?",
+                    shopName, address, gstin, printType, printerName, bankDetails, barcodePrinter, barcodePerRow, barcodeWidthMm, barcodeHeightMm, loyaltyEnabled, loyaltyPercent, id
             );
         } else {
             jdbcTemplate.update(
-                    "INSERT INTO company_details (shop_name, address, gstin, print_type, printer_name, bank_details, barcode_printer, barcode_per_row, barcode_width_mm, barcode_height_mm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    shopName, address, gstin, printType, printerName, bankDetails, barcodePrinter, barcodePerRow, barcodeWidthMm, barcodeHeightMm
+                    "INSERT INTO company_details (shop_name, address, gstin, print_type, printer_name, bank_details, barcode_printer, barcode_per_row, barcode_width_mm, barcode_height_mm, loyalty_enabled, loyalty_percent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    shopName, address, gstin, printType, printerName, bankDetails, barcodePrinter, barcodePerRow, barcodeWidthMm, barcodeHeightMm, loyaltyEnabled, loyaltyPercent
             );
         }
+    }
+
+    public List<LoyaltyCustomerData> loyaltyCustomers(String term) {
+        String like = term == null || term.isBlank() ? null : "%" + term.trim() + "%";
+        String sql = "SELECT c.id, c.name, " +
+                "CASE WHEN c.phone_number = '' OR c.phone_number IS NULL THEN '-' ELSE c.phone_number END AS phone, " +
+                "IFNULL(c.exchange_point, 0) AS points " +
+                "FROM customers c WHERE c.is_active = 1 AND IFNULL(c.exchange_point, 0) > 0 ";
+        if (like != null) {
+            sql += "AND (c.name LIKE ? OR c.phone_number LIKE ?) ";
+        }
+        sql += "ORDER BY c.exchange_point DESC, c.name";
+        if (like != null) {
+            return jdbcTemplate.query(sql, this::mapLoyaltyCustomer, like, like);
+        }
+        return jdbcTemplate.query(sql, this::mapLoyaltyCustomer);
+    }
+
+    private LoyaltyCustomerData mapLoyaltyCustomer(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        LoyaltyCustomerData row = new LoyaltyCustomerData();
+        row.setId(rs.getLong("id"));
+        row.setName(rs.getString("name"));
+        row.setPhone(rs.getString("phone"));
+        row.setPoints(rs.getDouble("points"));
+        return row;
     }
 
     public List<SimpleIdName> users() {
@@ -870,6 +909,24 @@ public class AdminService {
             throw new RuntimeException(message);
         }
         return value.trim();
+    }
+
+    private void addCompanyColumn(String name, String definition) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'company_details' AND COLUMN_NAME = ?",
+                Integer.class,
+                name
+        );
+        if (count == null || count == 0) {
+            jdbcTemplate.execute("ALTER TABLE company_details ADD COLUMN " + name + " " + definition);
+        }
+    }
+
+    private double clampPercent(Double value) {
+        double n = value == null ? 0 : value;
+        if (n < 0) return 0;
+        if (n > 100) return 100;
+        return n;
     }
 
     private void addIntColumn(String name, int def) {

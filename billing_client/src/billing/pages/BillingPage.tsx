@@ -13,11 +13,21 @@ type Product = {
   code: string;
   name: string;
   mrp: number;
+  wholesaleRate: number;
+  actualMrp: number;
   batchId: number;
   unitName: string;
   convertionUnit: string;
   commission: number;
   stock: number;
+};
+
+type RateKind = 'retail' | 'wholesale' | 'mrp';
+
+const ratePrice = (p: Product, kind: RateKind) => {
+  if (kind === 'wholesale') return Number(p.wholesaleRate ?? 0);
+  if (kind === 'mrp') return Number(p.actualMrp ?? 0);
+  return Number(p.mrp ?? 0);
 };
 
 type Line = {
@@ -49,11 +59,14 @@ type Customer = {
 const api = new BillingApiService();
 const ordersApi = new OrderListApiService();
 const money = (n: number) => (Number.isFinite(n) ? n.toFixed(3) : '0.000');
+const barcodeText = (value: string) => value.replace(/[\r\n\t]/g, '').trim();
 
 const BillingPage: React.FC = () => {
   const login = useSelector((s: RootState) => s.loginData);
   const [discPer, setDiscPer] = useState(login.discPer || 100);
   const [canBillWithoutStock, setCanBillWithoutStock] = useState(false);
+  const [loyaltyEnabled, setLoyaltyEnabled] = useState(false);
+  const [loyaltyPercent, setLoyaltyPercent] = useState(0);
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -62,7 +75,7 @@ const BillingPage: React.FC = () => {
   const [exchangePoint, setExchangePoint] = useState(0);
   const [exchangeUsed, setExchangeUsed] = useState(0);
   const [bypassCap, setBypassCap] = useState(false);
-  const [isTaxBill, setIsTaxBill] = useState(true);
+  const [isTaxBill, setIsTaxBill] = useState(false);
   const [isCommission, setIsCommission] = useState(false);
 
   const [search, setSearch] = useState('');
@@ -71,11 +84,15 @@ const BillingPage: React.FC = () => {
   const [pending, setPending] = useState<Product | null>(null);
   const [qty, setQty] = useState('1');
   const [price, setPrice] = useState('');
+  const [rateKind, setRateKind] = useState<RateKind>('retail');
   const [unitSel, setUnitSel] = useState('');
   const [stock, setStock] = useState<number | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const qtyRef = useRef<HTMLInputElement>(null);
   const suggestRef = useRef<HTMLDivElement>(null);
+  const searchTimer = useRef<number | null>(null);
+  const searchSeq = useRef(0);
+  const lookupSeq = useRef(0);
 
   const [lines, setLines] = useState<Line[]>([]);
   const [lineKey, setLineKey] = useState(1);
@@ -109,8 +126,13 @@ const BillingPage: React.FC = () => {
       if (res?.success && res.data) {
         setDiscPer(res.data.discPer ?? 100);
         setCanBillWithoutStock(!!res.data.canBillWithoutStock);
+        setLoyaltyEnabled(!!res.data.loyaltyEnabled);
+        setLoyaltyPercent(Number(res.data.loyaltyPercent) || 0);
       }
     }).catch(() => undefined);
+    return () => {
+      if (searchTimer.current) window.clearTimeout(searchTimer.current);
+    };
   }, []);
 
   const totals = useMemo(() => {
@@ -180,10 +202,19 @@ const BillingPage: React.FC = () => {
       || v === `${p.code} - ${p.name}`.toLowerCase();
   };
 
+  const cancelPendingSearch = () => {
+    searchSeq.current += 1;
+    if (searchTimer.current) {
+      window.clearTimeout(searchTimer.current);
+      searchTimer.current = null;
+    }
+  };
+
   const applyProduct = (p: Product) => {
+    cancelPendingSearch();
     setPending(p);
     setSearch(`${p.code} - ${p.name}`);
-    setPrice(String(p.mrp ?? 0));
+    setPrice(String(ratePrice(p, rateKind)));
     setStock(p.stock ?? 0);
     const unit = (p.unitName || '').toLowerCase();
     if (unit === 'kg' || unit === 'kgs') {
@@ -196,8 +227,13 @@ const BillingPage: React.FC = () => {
   };
 
   const lookupByCode = async (code: string) => {
-    const res: any = await api.productByCode(code);
-    if (res?.data) {
+    const exact = barcodeText(code);
+    if (!exact) return false;
+    const seq = ++lookupSeq.current;
+    const res: any = await api.productByCode(exact);
+    if (seq !== lookupSeq.current) return false;
+    const found = String(res?.data?.code ?? '').trim();
+    if (res?.data?.id && found.toLowerCase() === exact.toLowerCase()) {
       applyProduct(res.data);
       return true;
     }
@@ -205,64 +241,80 @@ const BillingPage: React.FC = () => {
   };
 
   const lookupByName = async (name: string) => {
-    const res: any = await api.productByName(name);
-    if (res?.data) {
+    const exact = name.trim();
+    if (!exact) return false;
+    const seq = ++lookupSeq.current;
+    const res: any = await api.productByName(exact);
+    if (seq !== lookupSeq.current) return false;
+    if (res?.data?.id) {
       applyProduct(res.data);
       return true;
     }
     return false;
   };
 
-  const onSearchChange = async (value: string) => {
+  const onSearchChange = (value: string) => {
     setSearch(value);
     setHitIndex(0);
-    if (value.trim().length < 1) {
+    if (searchTimer.current) window.clearTimeout(searchTimer.current);
+    const q = value.trim();
+    if (q.length < 1) {
+      searchSeq.current += 1;
       setNameHits([]);
       return;
     }
-    const res: any = await api.searchProducts(value.trim());
-    setNameHits(res?.data || []);
-    setHitIndex(0);
+    const seq = ++searchSeq.current;
+    searchTimer.current = window.setTimeout(async () => {
+      try {
+        const res: any = await api.searchProducts(q);
+        if (seq !== searchSeq.current) return;
+        setNameHits(res?.data || []);
+        setHitIndex(0);
+      } catch {
+        if (seq !== searchSeq.current) return;
+        setNameHits([]);
+      }
+    }, 220);
   };
 
   const onSearchKey = async (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (nameHits.length > 0) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setHitIndex((i) => (i + 1) % nameHits.length);
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setHitIndex((i) => (i - 1 + nameHits.length) % nameHits.length);
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setNameHits([]);
-        return;
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        const name = nameHits[hitIndex] ?? nameHits[0];
-        if (name) await lookupByName(name);
-        return;
-      }
+    if (e.key === 'ArrowDown' && nameHits.length > 0) {
+      e.preventDefault();
+      setHitIndex((i) => (i + 1) % nameHits.length);
+      return;
+    }
+    if (e.key === 'ArrowUp' && nameHits.length > 0) {
+      e.preventDefault();
+      setHitIndex((i) => (i - 1 + nameHits.length) % nameHits.length);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setNameHits([]);
+      return;
     }
     if (e.key !== 'Enter' && e.key !== 'Tab') return;
     e.preventDefault();
-    const val = search.trim();
+    const val = barcodeText(e.currentTarget.value);
     if (!val) return;
-    if (matchesPending(val, pending)) {
-      focusQty();
-      return;
+    const pickedSuggestion = nameHits.length > 0 && hitIndex > 0;
+    if (!pickedSuggestion) {
+      if (matchesPending(val, pending)) {
+        focusQty();
+        return;
+      }
+      const labeled = val.match(/^(.+?)\s+-\s+(.+)$/);
+      const code = labeled ? labeled[1].trim() : val;
+      if (await lookupByCode(code)) return;
+      if (labeled || /^\d+$/.test(val)) {
+        toast.error(`Product not found: ${code}`);
+        return;
+      }
     }
-    const labeled = val.match(/^(.+?)\s+-\s+(.+)$/);
-    if (labeled) {
-      if (!(await lookupByCode(labeled[1].trim()))) toast.error(`Product not found: ${labeled[1].trim()}`);
-      return;
+    if (nameHits.length > 0) {
+      const name = nameHits[hitIndex] ?? nameHits[0];
+      if (name && (await lookupByName(name))) return;
     }
-    if (await lookupByCode(val)) return;
     if (await lookupByName(val)) return;
     toast.error(`Product not found: ${val}`);
   };
@@ -326,6 +378,7 @@ const BillingPage: React.FC = () => {
     setUnitSel('');
     setStock(null);
     setNameHits([]);
+    cancelPendingSearch();
     searchRef.current?.focus();
   };
 
@@ -646,6 +699,27 @@ const BillingPage: React.FC = () => {
     <div className="pos-wrap">
       <div className="pos-top">
         <div className="pos-row">
+          <div className="pos-fg" style={{ flex: 1.05, minWidth: 118 }}>
+            <span className="pos-lbl">Rate</span>
+            <select
+              className="pos-sel"
+              value={rateKind}
+              onChange={(e) => {
+                const next = e.target.value as RateKind;
+                setRateKind(next);
+                if (pending) setPrice(String(ratePrice(pending, next)));
+              }}
+            >
+              <option value="retail">Retail</option>
+              <option value="wholesale">Wholesale</option>
+              <option value="mrp">MRP</option>
+            </select>
+            {pending && (
+              <span className="pos-rate-hint">
+                R ₹{Number(pending.mrp || 0).toFixed(2)} · W ₹{Number(pending.wholesaleRate || 0).toFixed(2)} · MRP ₹{Number(pending.actualMrp || 0).toFixed(2)}
+              </span>
+            )}
+          </div>
           <div className="pos-fg" style={{ flex: 2.8, minWidth: 160 }}>
             <span className="pos-lbl">Code / Item Name</span>
             <input
@@ -655,6 +729,7 @@ const BillingPage: React.FC = () => {
               placeholder="Scan barcode or search item"
               autoFocus
               onChange={(e) => onSearchChange(e.target.value)}
+              onFocus={(e) => e.target.select()}
               onKeyDown={onSearchKey}
             />
             {stock !== null && (
@@ -805,6 +880,8 @@ const BillingPage: React.FC = () => {
                   onChange={(e) => {
                     setCustomerName(e.target.value);
                     setCustomerId(0);
+                    setExchangePoint(0);
+                    setExchangeUsed(0);
                     searchCustomers(e.target.value);
                   }}
                 />
@@ -813,6 +890,7 @@ const BillingPage: React.FC = () => {
                     {customerHits.map((c) => (
                       <button key={c.id} type="button" onClick={() => pickCustomer(c)}>
                         {c.name} {c.phone && c.phone !== '-' ? `· ${c.phone}` : ''}
+                        {Number(c.exchangePoint) > 0 ? ` · Pts ₹${Number(c.exchangePoint).toFixed(2)}` : ''}
                       </button>
                     ))}
                   </div>
@@ -839,21 +917,32 @@ const BillingPage: React.FC = () => {
                 Commission
               </label>
             </div>
-            {exchangePoint > 0 && (
+            {(exchangePoint > 0 || (loyaltyEnabled && loyaltyPercent > 0 && customerName.trim() && customerName.trim() !== '-')) && (
               <div className="pos-banner" style={{ marginBottom: 12 }}>
-                Exchange Points: ₹{exchangePoint}
-                <button
-                  className="pos-btn"
-                  type="button"
-                  onClick={() => {
-                    const use = Math.min(exchangePoint, payable);
-                    setExtraDisc(String(use));
-                    setExchangeUsed(use);
-                    setBypassCap(true);
-                  }}
-                >
-                  Use as Discount
-                </button>
+                <div>
+                  {exchangePoint > 0
+                    ? `Loyalty Points: ₹${Number(exchangePoint).toFixed(2)}`
+                    : 'Loyalty Points: ₹0.00'}
+                  {loyaltyEnabled && loyaltyPercent > 0 && customerName.trim() && customerName.trim() !== '-' && (
+                    <div style={{ fontSize: 12, fontWeight: 600, marginTop: 4 }}>
+                      This bill will add ₹{(((payable + (exchangeUsed || 0)) * loyaltyPercent) / 100).toFixed(2)} ({loyaltyPercent}%)
+                    </div>
+                  )}
+                </div>
+                {exchangePoint > 0 && (
+                  <button
+                    className="pos-btn"
+                    type="button"
+                    onClick={() => {
+                      const use = Math.min(exchangePoint, payable);
+                      setExtraDisc(String(use));
+                      setExchangeUsed(use);
+                      setBypassCap(true);
+                    }}
+                  >
+                    Use as Discount
+                  </button>
+                )}
               </div>
             )}
             <div className="pos-grid">

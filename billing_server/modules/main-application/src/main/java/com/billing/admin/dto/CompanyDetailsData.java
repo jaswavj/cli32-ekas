@@ -15,4 +15,6 @@ public class CompanyDetailsData {
     private Integer barcodePerRow;
     private Integer barcodeWidthMm;
     private Integer barcodeHeightMm;
+    private Integer loyaltyEnabled;
+    private Double loyaltyPercent;
 }

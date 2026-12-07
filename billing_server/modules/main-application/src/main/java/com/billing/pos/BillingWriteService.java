@@ -126,6 +126,7 @@ public class BillingWriteService {
         if (nz(request.getExchangePointUsed()) > 0 && customerId != null && customerId > 0) {
             useExchangePoint(customerId, billId, request.getExchangePointUsed(), uid);
         }
+        addLoyaltyPoints(customerId, billId, request, uid);
 
         return new SaveBillResponse(billNo, billId);
     }
@@ -311,6 +312,50 @@ public class BillingWriteService {
                         "Bill of Materials: " + productName, canBillWithoutStock);
             }
         }
+    }
+
+    private void addLoyaltyPoints(Long customerId, long billId, SaveBillRequest request, Long uid) {
+        if (customerId == null || customerId <= 1) {
+            return;
+        }
+        double[] loyalty = jdbcTemplate.query(
+                "SELECT IFNULL(loyalty_enabled, 0) AS enabled, IFNULL(loyalty_percent, 0) AS percent FROM company_details LIMIT 1",
+                rs -> rs.next() ? new double[]{rs.getDouble("enabled"), rs.getDouble("percent")} : new double[]{0, 0}
+        );
+        if (loyalty == null || loyalty[0] != 1 || loyalty[1] <= 0) {
+            return;
+        }
+        double percent = loyalty[1];
+        double earnBase = nz(request.getPayableAmount()) + nz(request.getExchangePointUsed());
+        if (earnBase <= 0) {
+            return;
+        }
+        double earned = BigDecimal.valueOf(earnBase * percent / 100.0).setScale(3, RoundingMode.HALF_UP).doubleValue();
+        if (earned <= 0) {
+            return;
+        }
+        Double oldPoint = jdbcTemplate.query(
+                "SELECT IFNULL(exchange_point, 0) FROM customers WHERE id = ?",
+                rs -> rs.next() ? rs.getDouble(1) : 0d,
+                customerId
+        );
+        double totalPoint = BigDecimal.valueOf((oldPoint == null ? 0 : oldPoint) + earned)
+                .setScale(3, RoundingMode.HALF_UP).doubleValue();
+        jdbcTemplate.update("UPDATE customers SET exchange_point = ? WHERE id = ?", totalPoint, customerId);
+        jdbcTemplate.update(
+                "INSERT INTO customers_exchange_point (customer_id, bill_id, old_point, exchange_point, total_point, uid, date_time, notes) VALUES (?, ?, ?, ?, ?, ?, NOW(), ?)",
+                customerId, billId, oldPoint == null ? 0 : oldPoint, earned, totalPoint, uid,
+                "Loyalty " + String.format("%.2f", percent) + "% of bill (Bill: " + billNoFromId(billId) + ")"
+        );
+    }
+
+    private String billNoFromId(long billId) {
+        String no = jdbcTemplate.query(
+                "SELECT bill_display FROM prod_bill WHERE id = ?",
+                rs -> rs.next() ? rs.getString(1) : "",
+                billId
+        );
+        return no == null || no.isBlank() ? String.valueOf(billId) : no;
     }
 
     private void useExchangePoint(Long customerId, long billId, double pointsUsed, Long uid) {

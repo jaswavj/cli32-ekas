@@ -28,6 +28,20 @@
   grid-template-columns: minmax(320px, 520px) 1fr;
 }
 
+.mst-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mst-stack > .mst-card:first-child {
+  max-width: 920px;
+}
+
+.mst-stack .mst-table-wrap {
+  max-height: 52vh;
+}
+
 .mst-card {
   background: var(--color-bg-surface);
   border-radius: 8px;
@@ -258,9 +272,12 @@
 }
 
 /* Side-by-side master lists: columns fit the card, no horizontal scrollbar */
-.mst-grid .mst-table-wrap,
-.mst-grid-wide .mst-table-wrap {
+.mst-grid .mst-table-wrap {
   overflow-x: hidden;
+}
+
+.mst-grid-wide .mst-table-wrap {
+  overflow-x: auto;
 }
 
 .mst-grid .mst-table,

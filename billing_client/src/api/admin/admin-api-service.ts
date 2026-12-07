@@ -28,6 +28,8 @@ export class AdminApiService {
   dateChangeReport = (from: string, to: string) => this.http.get(`/v1/admin/reports/bill-date?from=${from}&to=${to}`);
   cancelReport = (from: string, to: string) => this.http.get(`/v1/admin/reports/cancel?from=${from}&to=${to}`);
   paymentChangeReport = (from: string, to: string) => this.http.get(`/v1/admin/reports/payment-type?from=${from}&to=${to}`);
+  loyaltyCustomers = (term?: string) =>
+    this.http.get(`/v1/admin/loyalty-customers${term ? `?term=${encodeURIComponent(term)}` : ''}`);
   exchangeReport = (from: string, to: string, type?: number) => {
     const params = new URLSearchParams({ from, to });
     if (type) params.set('type', String(type));

@@ -315,7 +315,7 @@ public class PosPrinterService {
             totals.cgst.merge(gstPer, gstAmt / 2, Double::sum);
             totals.sgst.merge(gstPer, gstAmt / 2, Double::sum);
             sb.append(itemRow(
-                    nz(item.getName()),
+                    printName(item),
                     qtyStr(item.getQty()),
                     DF.format(n(item.getMrp()) > 0 ? n(item.getMrp()) : price),
                     DF.format(price),
@@ -364,6 +364,14 @@ public class PosPrinterService {
                 + padLeft("RATE", cols[2])
                 + padLeft("AMT", cols[3])
                 + "\n";
+    }
+
+    private String printName(PrintBillData.PrintLineData item) {
+        String tamil = nz(item.getTamilName()).trim();
+        if (!tamil.isEmpty()) {
+            return tamil;
+        }
+        return nz(item.getName());
     }
 
     private String itemRow(String name, String qty, String mrp, String rate, String amt, int gstPer, int width) {

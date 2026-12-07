@@ -1,0 +1,36 @@
+            EKAS MINI  SUPER MARKET             
+Gowtham Complex, Indra Nagar, Chennai  Road,  Ku
+               cell - 9952305296                
+             FSSAI; 22426209000568              
+------------------------------------------------
+Bill: 26-180                          2026-09-29
+Cust: suganya
+Ph: 9524125994
+------------------------------------------------
+ITEM
+   QTY          MRP          RATE            AMT
+------------------------------------------------
+Milk rs10
+     2        10.00         10.00          20.00
+Curd rs10
+     2        10.00         10.00          20.00
+Sakkarai losu
+   0.5        75.00         75.00          37.50
+Vella uruttu
+  0.25       140.00        140.00          35.00
+Horlicks Plain Biscut 75G
+     1        10.00         10.00          10.00
+Chakkara gold 10rs
+     1        10.00         10.00          10.00
+Dabar honey 50m l
+     1        43.00         43.00          43.00
+------------------------------------------------
+Items:                                         7
+------------------------------------------------
+TOTAL:                                 Rs 175.50
+------------------------------------------------
+Paid:                                  Rs 175.50
+------------------------------------------------
+ONE HUNDRED SEVENTY FIVE RUPEES AND FIFTY PAISE 
+             Thank You! Visit Again             
+

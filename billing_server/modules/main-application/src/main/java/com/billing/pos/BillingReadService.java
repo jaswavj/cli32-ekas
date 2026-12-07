@@ -48,33 +48,53 @@ public class BillingReadService {
         BillingOptionsData data = new BillingOptionsData();
         data.setDiscPer(discPer == null ? 100 : discPer);
         data.setCanBillWithoutStock(permCount != null && permCount > 0);
+        try {
+            CompanyDetailsData company = adminService.company();
+            data.setLoyaltyEnabled(company.getLoyaltyEnabled() != null && company.getLoyaltyEnabled() == 1);
+            data.setLoyaltyPercent(company.getLoyaltyPercent() == null ? 0d : company.getLoyaltyPercent());
+        } catch (Exception ignored) {
+            data.setLoyaltyEnabled(false);
+            data.setLoyaltyPercent(0d);
+        }
         return data;
     }
 
     public List<String> searchProductNames(String term) {
-        String like = "%" + term + "%";
+        String exact = barcode(term);
+        if (exact.isEmpty()) {
+            return List.of();
+        }
+        String like = "%" + exact + "%";
         return jdbcTemplate.query(
-                "SELECT name FROM prod_product WHERE is_active = 1 AND (name LIKE ? OR CAST(code AS CHAR) LIKE ?) " +
-                        "ORDER BY CASE WHEN CAST(code AS CHAR) = ? THEN 0 WHEN CAST(code AS CHAR) LIKE ? THEN 1 ELSE 2 END, name LIMIT 20",
+                "SELECT name FROM prod_product WHERE is_active = 1 AND (name LIKE ? OR TRIM(code) LIKE ?) " +
+                        "ORDER BY CASE WHEN TRIM(code) = ? THEN 0 WHEN TRIM(code) LIKE ? THEN 1 ELSE 2 END, name LIMIT 20",
                 (rs, i) -> rs.getString("name"),
-                like, like, term, term + "%"
+                like, like, exact, exact + "%"
         );
     }
 
     public ProductLookupData findProductByCode(String code) {
+        String exact = barcode(code);
+        if (exact.isEmpty()) {
+            return null;
+        }
         List<ProductLookupData> rows = jdbcTemplate.query(
-                productLookupSql("a.code = ?"),
+                productLookupSql("a.is_active = 1 AND TRIM(a.code) = ? ORDER BY a.id DESC, b.id DESC"),
                 this::mapProduct,
-                code
+                exact
         );
         return rows.isEmpty() ? null : withStock(rows.get(0));
     }
 
     public ProductLookupData findProductByName(String name) {
+        String exact = nz(name);
+        if (exact.isEmpty()) {
+            return null;
+        }
         List<ProductLookupData> rows = jdbcTemplate.query(
-                productLookupSql("a.name = ?"),
+                productLookupSql("a.is_active = 1 AND a.name = ? ORDER BY a.id DESC, b.id DESC"),
                 this::mapProduct,
-                name
+                exact
         );
         return rows.isEmpty() ? null : withStock(rows.get(0));
     }
@@ -238,7 +258,7 @@ public class BillingReadService {
         bill.setCompanyBankDetails(nz(company.getBankDetails()));
         bill.setAmountInWords(AmountInWords.from(bill.getPaid() == null ? 0 : bill.getPaid()));
         bill.setItems(jdbcTemplate.query(
-                "SELECT p.code, p.name, d.qty, d.price, d.disc, d.total, d.gst, " +
+                "SELECT p.code, p.name, IFNULL(p.tamil_name,'') AS tamil_name, d.qty, d.price, d.disc, d.total, d.gst, " +
                         "IFNULL(cat.name,'') AS category_name, " +
                         "CASE WHEN p.hsn IS NULL OR p.hsn = 0 THEN '' ELSE CAST(p.hsn AS CHAR) END AS hsn, " +
                         "IFNULL(u.name,'') AS unit_name, " +
@@ -252,6 +272,7 @@ public class BillingReadService {
                     PrintBillData.PrintLineData line = new PrintBillData.PrintLineData();
                     line.setCode(rs.getString("code"));
                     line.setName(rs.getString("name"));
+                    line.setTamilName(nz(rs.getString("tamil_name")));
                     line.setCategoryName(nz(rs.getString("category_name")));
                     line.setHsn(nz(rs.getString("hsn")));
                     line.setUnitName(nz(rs.getString("unit_name")));
@@ -341,8 +362,15 @@ public class BillingReadService {
         return value == null ? "" : value.trim();
     }
 
+    private String barcode(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\r", "").replace("\n", "").replace("\t", "").trim();
+    }
+
     private String productLookupSql(String where) {
-        return "SELECT a.id, a.code, a.name, b.mrp AS selected_mrp, " +
+        return "SELECT a.id, a.code, a.name, b.mrp AS selected_mrp, IFNULL(b.wholesale_rate, 0) AS wholesale_rate, IFNULL(b.actual_mrp, 0) AS actual_mrp, " +
                 "ROUND(CASE WHEN b.disc_type = 1 THEN b.discount " +
                 "WHEN b.disc_type = 2 THEN (b.mrp * b.discount) / 100 ELSE 0 END, 2) AS discount_amount, " +
                 "b.id AS batch_id, a.unit_id, IFNULL(u.name,'') AS unit_name, IFNULL(b.commission,0) AS commission, " +
@@ -354,9 +382,11 @@ public class BillingReadService {
     private ProductLookupData mapProduct(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
         ProductLookupData data = new ProductLookupData();
         data.setId(rs.getLong("id"));
-        data.setCode(rs.getString("code"));
+        data.setCode(nz(rs.getString("code")));
         data.setName(rs.getString("name"));
         data.setMrp(rs.getDouble("selected_mrp"));
+        data.setWholesaleRate(rs.getDouble("wholesale_rate"));
+        data.setActualMrp(rs.getDouble("actual_mrp"));
         data.setDiscount(rs.getDouble("discount_amount"));
         data.setBatchId(rs.getLong("batch_id"));
         data.setUnitId(rs.getLong("unit_id"));

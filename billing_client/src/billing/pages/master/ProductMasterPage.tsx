@@ -8,10 +8,12 @@ type Named = { id: number; name: string };
 type BulkRow = {
   id: number;
   name: string;
+  tamilName: string;
   code: string;
   gst: number;
   categoryName: string;
   mrp: number;
+  wholesaleRate: number;
   actualMrp: number;
   batchId: number;
   cost: number;
@@ -58,8 +60,10 @@ const ProductMasterPage: React.FC = () => {
           productId: r.id,
           batchId: r.batchId,
           code: r.code,
+          tamilName: r.tamilName || '',
           cost: Number(r.cost),
           mrp: Number(r.mrp),
+          wholesaleRate: Number(r.wholesaleRate),
           actualMrp: Number(r.actualMrp),
           gst: Number(r.gst),
         }))
@@ -109,11 +113,13 @@ const ProductMasterPage: React.FC = () => {
               <tr>
                 <th>#</th>
                 <th>Name</th>
+                <th>Tamil Name</th>
                 <th>Code</th>
                 <th>{heads.head1}</th>
                 <th>{heads.head2}</th>
                 <th className="num">Cost</th>
-                <th className="num">Selling Price</th>
+                <th className="num">Selling Price (Retail price)</th>
+                <th className="num">Wholesale Rate</th>
                 <th className="num">MRP</th>
                 <th>GST</th>
               </tr>
@@ -124,6 +130,9 @@ const ProductMasterPage: React.FC = () => {
                   <td>{i + 1}</td>
                   <td>{row.name}</td>
                   <td>
+                    <input className="mst-inp" value={row.tamilName || ''} onChange={(e) => updateRow(i, { tamilName: e.target.value })} />
+                  </td>
+                  <td>
                     <input className="mst-inp" value={row.code || ''} onChange={(e) => updateRow(i, { code: e.target.value })} />
                   </td>
                   <td>{row.categoryName}</td>
@@ -133,6 +142,9 @@ const ProductMasterPage: React.FC = () => {
                   </td>
                   <td>
                     <input className="mst-inp" type="number" step="0.001" value={row.mrp} onChange={(e) => updateRow(i, { mrp: Number(e.target.value) })} />
+                  </td>
+                  <td>
+                    <input className="mst-inp" type="number" step="0.001" value={row.wholesaleRate} onChange={(e) => updateRow(i, { wholesaleRate: Number(e.target.value) })} />
                   </td>
                   <td>
                     <input className="mst-inp" type="number" step="0.001" value={row.actualMrp} onChange={(e) => updateRow(i, { actualMrp: Number(e.target.value) })} />

@@ -6,10 +6,12 @@ import lombok.Data;
 public class ProductMasterData {
     private Long id;
     private String name;
+    private String tamilName;
     private String code;
     private String categoryName;
     private String brandName;
     private Double mrp;
+    private Double wholesaleRate;
     private Double actualMrp;
     private String discountDisplay;
     private Double stock;

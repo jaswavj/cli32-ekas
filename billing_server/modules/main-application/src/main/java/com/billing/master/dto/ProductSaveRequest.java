@@ -6,6 +6,7 @@ import lombok.Data;
 public class ProductSaveRequest {
     private Long id;
     private String name;
+    private String tamilName;
     private String code;
     private Long categoryId;
     private Long brandId;
@@ -14,6 +15,7 @@ public class ProductSaveRequest {
     private Double stock;
     private Double cost;
     private Double mrp;
+    private Double wholesaleRate;
     private Double actualMrp;
     private Double commission;
     private Integer discType;

@@ -8,6 +8,8 @@ public class ProductLookupData {
     private String code;
     private String name;
     private Double mrp;
+    private Double wholesaleRate;
+    private Double actualMrp;
     private Double discount;
     private Long batchId;
     private Long unitId;

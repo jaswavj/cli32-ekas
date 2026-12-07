@@ -40,6 +40,7 @@ public class PrintBillData {
     public static class PrintLineData {
         private String code;
         private String name;
+        private String tamilName;
         private String categoryName;
         private String hsn;
         private String unitName;

@@ -42,15 +42,30 @@ public class MasterService {
     private final JdbcTemplate jdbcTemplate;
 
     @PostConstruct
-    void ensureActualMrpColumn() {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'prod_batch' AND COLUMN_NAME = 'actual_mrp'",
-                Integer.class
-        );
-        if (count == null || count == 0) {
+    void ensureProductColumns() {
+        if (!columnExists("prod_batch", "actual_mrp")) {
             jdbcTemplate.execute("ALTER TABLE prod_batch ADD COLUMN actual_mrp double(10,3) NOT NULL DEFAULT '0.000' AFTER mrp");
             jdbcTemplate.update("UPDATE prod_batch SET actual_mrp = mrp WHERE actual_mrp = 0");
         }
+        if (!columnExists("prod_product", "tamil_name")) {
+            jdbcTemplate.execute(
+                    "ALTER TABLE prod_product ADD COLUMN tamil_name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER name"
+            );
+        }
+        if (!columnExists("prod_batch", "wholesale_rate")) {
+            jdbcTemplate.execute("ALTER TABLE prod_batch ADD COLUMN wholesale_rate double(10,3) NOT NULL DEFAULT '0.000' AFTER mrp");
+            jdbcTemplate.update("UPDATE prod_batch SET wholesale_rate = mrp WHERE wholesale_rate = 0");
+        }
+    }
+
+    private boolean columnExists(String table, String column) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+                Integer.class,
+                table,
+                column
+        );
+        return count != null && count > 0;
     }
 
     public HeadingData headings() {
@@ -237,7 +252,7 @@ public class MasterService {
 
     public List<ProductMasterData> products() {
         return jdbcTemplate.query(
-                "SELECT a.id, a.name, a.code, b.name AS category_name, c.name AS brand_name, d.mrp, d.actual_mrp, " +
+                "SELECT a.id, a.name, a.tamil_name, a.code, b.name AS category_name, c.name AS brand_name, d.mrp, IFNULL(d.wholesale_rate, 0) AS wholesale_rate, d.actual_mrp, " +
                         "CASE WHEN d.disc_type = 1 THEN CONCAT(CAST(d.discount AS UNSIGNED), ' RS') " +
                         "WHEN d.disc_type = 2 THEN CONCAT(CAST(d.discount AS UNSIGNED), ' %') ELSE 'No Discount' END AS discount_display, " +
                         "d.stock, d.added_stock, d.cost, d.disc_type, d.discount, a.gst, a.unit_id, a.hsn, e.name AS unit_name, d.commission, " +
@@ -252,10 +267,12 @@ public class MasterService {
                     ProductMasterData row = new ProductMasterData();
                     row.setId(rs.getLong("id"));
                     row.setName(rs.getString("name"));
+                    row.setTamilName(nz(rs.getString("tamil_name")));
                     row.setCode(rs.getString("code"));
                     row.setCategoryName(rs.getString("category_name"));
                     row.setBrandName(rs.getString("brand_name"));
                     row.setMrp(rs.getDouble("mrp"));
+                    row.setWholesaleRate(rs.getDouble("wholesale_rate"));
                     row.setActualMrp(rs.getDouble("actual_mrp"));
                     row.setDiscountDisplay(rs.getString("discount_display"));
                     row.setStock(rs.getDouble("stock"));
@@ -291,6 +308,7 @@ public class MasterService {
     @Transactional
     public void saveProduct(ProductSaveRequest request, Long uid) {
         String name = requiredName(request.getName(), "Product name is required");
+        String tamilName = blankToNull(request.getTamilName());
         if (request.getCategoryId() == null || request.getCategoryId() <= 0) {
             throw new RuntimeException("Category is required");
         }
@@ -303,6 +321,7 @@ public class MasterService {
         String code = request.getCode() == null || request.getCode().isBlank() ? "0" : request.getCode().trim();
         double costValue = nz(request.getCost());
         double mrpValue = nz(request.getMrp());
+        double wholesaleValue = request.getWholesaleRate() == null ? mrpValue : nz(request.getWholesaleRate());
         double actualMrpValue = request.getActualMrp() == null ? mrpValue : nz(request.getActualMrp());
         double commissionValue = nz(request.getCommission());
         int discType = request.getDiscType() == null ? 0 : request.getDiscType();
@@ -318,11 +337,13 @@ public class MasterService {
             stockValue = stockValue.multiply(convertion);
             costValue = BigDecimal.valueOf(costValue).divide(convertion, 6, RoundingMode.HALF_UP).doubleValue();
             mrpValue = BigDecimal.valueOf(mrpValue).divide(convertion, 6, RoundingMode.HALF_UP).doubleValue();
+            wholesaleValue = BigDecimal.valueOf(wholesaleValue).divide(convertion, 6, RoundingMode.HALF_UP).doubleValue();
             actualMrpValue = BigDecimal.valueOf(actualMrpValue).divide(convertion, 6, RoundingMode.HALF_UP).doubleValue();
             commissionValue = BigDecimal.valueOf(commissionValue).divide(convertion, 6, RoundingMode.HALF_UP).doubleValue();
         }
         final double cost = costValue;
         final double mrp = mrpValue;
+        final double wholesaleRate = wholesaleValue;
         final double actualMrp = actualMrpValue;
         final double commission = commissionValue;
         final BigDecimal stock = stockValue;
@@ -330,32 +351,37 @@ public class MasterService {
         Object hsnValue = parseHsn(request.getHsn());
         if (request.getId() != null && request.getId() > 0) {
             jdbcTemplate.update(
-                    "UPDATE prod_product SET name=?, code=?, category_id=?, brand_id=?, gst=?, unit_id=?, hsn=? WHERE id=?",
-                    name, code, request.getCategoryId(), request.getBrandId(), gst, request.getUnitId(), hsnValue, request.getId()
+                    "UPDATE prod_product SET name=?, tamil_name=?, code=?, category_id=?, brand_id=?, gst=?, unit_id=?, hsn=? WHERE id=?",
+                    name, tamilName, code, request.getCategoryId(), request.getBrandId(), gst, request.getUnitId(), hsnValue, request.getId()
             );
             archiveBatch(request.getId(), uid);
             jdbcTemplate.update(
-                    "UPDATE prod_batch SET name = CONCAT('Z', ?), cost=?, mrp=?, actual_mrp=?, disc_type=?, discount=?, commission=? WHERE product_id=?",
-                    code, cost, mrp, actualMrp, discType, discount, commission, request.getId()
+                    "UPDATE prod_batch SET name = CONCAT('Z', ?), cost=?, mrp=?, wholesale_rate=?, actual_mrp=?, disc_type=?, discount=?, commission=? WHERE product_id=?",
+                    code, cost, mrp, wholesaleRate, actualMrp, discType, discount, commission, request.getId()
             );
         } else {
             KeyHolder productKeys = new GeneratedKeyHolder();
             jdbcTemplate.update(con -> {
                 PreparedStatement ps = con.prepareStatement(
-                        "INSERT INTO prod_product(NAME, category_id, brand_id, DATE, TIME, code, uid, gst, unit_id, hsn) VALUES (?, ?, ?, NOW(), NOW(), ?, ?, ?, ?, ?)",
+                        "INSERT INTO prod_product(NAME, tamil_name, category_id, brand_id, DATE, TIME, code, uid, gst, unit_id, hsn) VALUES (?, ?, ?, ?, NOW(), NOW(), ?, ?, ?, ?, ?)",
                         Statement.RETURN_GENERATED_KEYS
                 );
                 ps.setString(1, name);
-                ps.setLong(2, request.getCategoryId());
-                ps.setLong(3, request.getBrandId());
-                ps.setString(4, code);
-                ps.setLong(5, uid);
-                ps.setInt(6, gst);
-                ps.setLong(7, request.getUnitId());
-                if (hsnValue == null) {
-                    ps.setNull(8, Types.INTEGER);
+                if (tamilName == null) {
+                    ps.setNull(2, Types.VARCHAR);
                 } else {
-                    ps.setInt(8, (Integer) hsnValue);
+                    ps.setString(2, tamilName);
+                }
+                ps.setLong(3, request.getCategoryId());
+                ps.setLong(4, request.getBrandId());
+                ps.setString(5, code);
+                ps.setLong(6, uid);
+                ps.setInt(7, gst);
+                ps.setLong(8, request.getUnitId());
+                if (hsnValue == null) {
+                    ps.setNull(9, Types.INTEGER);
+                } else {
+                    ps.setInt(9, (Integer) hsnValue);
                 }
                 return ps;
             }, productKeys);
@@ -364,20 +390,21 @@ public class MasterService {
             KeyHolder batchKeys = new GeneratedKeyHolder();
             jdbcTemplate.update(con -> {
                 PreparedStatement ps = con.prepareStatement(
-                        "INSERT INTO prod_batch (NAME, product_id, cost, mrp, actual_mrp, stock, disc_type, discount, DATE, TIME, added_stock, uid, commission) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?, ?, ?)",
+                        "INSERT INTO prod_batch (NAME, product_id, cost, mrp, wholesale_rate, actual_mrp, stock, disc_type, discount, DATE, TIME, added_stock, uid, commission) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?, ?, ?)",
                         Statement.RETURN_GENERATED_KEYS
                 );
                 ps.setString(1, "Z" + code);
                 ps.setLong(2, productId);
                 ps.setDouble(3, cost);
                 ps.setDouble(4, mrp);
-                ps.setDouble(5, actualMrp);
-                ps.setBigDecimal(6, stock);
-                ps.setInt(7, discType);
-                ps.setDouble(8, discount);
-                ps.setBigDecimal(9, stock);
-                ps.setLong(10, uid);
-                ps.setDouble(11, commission);
+                ps.setDouble(5, wholesaleRate);
+                ps.setDouble(6, actualMrp);
+                ps.setBigDecimal(7, stock);
+                ps.setInt(8, discType);
+                ps.setDouble(9, discount);
+                ps.setBigDecimal(10, stock);
+                ps.setLong(11, uid);
+                ps.setDouble(12, commission);
                 return ps;
             }, batchKeys);
             long batchId = requireGeneratedId(batchKeys);
@@ -567,7 +594,7 @@ public class MasterService {
 
     public List<BulkProductData> bulkProducts(String name, Long categoryId) {
         StringBuilder sql = new StringBuilder(
-                "SELECT p.id, p.name, p.code, p.gst, c.name AS category_name, b.mrp, b.actual_mrp, b.id AS batch_id, b.cost, br.name AS brand_name " +
+                "SELECT p.id, p.name, p.tamil_name, p.code, p.gst, c.name AS category_name, b.mrp, IFNULL(b.wholesale_rate, 0) AS wholesale_rate, b.actual_mrp, b.id AS batch_id, b.cost, br.name AS brand_name " +
                         "FROM prod_product p " +
                         "JOIN prod_category c ON p.category_id = c.id " +
                         "JOIN prod_brands br ON p.brand_id = br.id " +
@@ -588,10 +615,12 @@ public class MasterService {
             BulkProductData row = new BulkProductData();
             row.setId(rs.getLong("id"));
             row.setName(rs.getString("name"));
+            row.setTamilName(nz(rs.getString("tamil_name")));
             row.setCode(rs.getString("code"));
             row.setGst(rs.getInt("gst"));
             row.setCategoryName(rs.getString("category_name"));
             row.setMrp(rs.getDouble("mrp"));
+            row.setWholesaleRate(rs.getDouble("wholesale_rate"));
             row.setActualMrp(rs.getDouble("actual_mrp"));
             row.setBatchId(rs.getLong("batch_id"));
             row.setCost(rs.getDouble("cost"));
@@ -609,15 +638,17 @@ public class MasterService {
         for (BulkUpdateItem item : items) {
             if (item.getProductId() == null || item.getBatchId() == null) continue;
             int r1 = jdbcTemplate.update(
-                    "UPDATE prod_product SET gst = ?, code = ? WHERE id = ?",
+                    "UPDATE prod_product SET gst = ?, code = ?, tamil_name = ? WHERE id = ?",
                     item.getGst() == null ? 0 : item.getGst(),
                     item.getCode() == null ? "" : item.getCode(),
+                    blankToNull(item.getTamilName()),
                     item.getProductId()
             );
             int r2 = jdbcTemplate.update(
-                    "UPDATE prod_batch SET cost = ?, mrp = ?, actual_mrp = ? WHERE id = ?",
+                    "UPDATE prod_batch SET cost = ?, mrp = ?, wholesale_rate = ?, actual_mrp = ? WHERE id = ?",
                     nz(item.getCost()),
                     nz(item.getMrp()),
+                    item.getWholesaleRate() == null ? nz(item.getMrp()) : nz(item.getWholesaleRate()),
                     item.getActualMrp() == null ? nz(item.getMrp()) : nz(item.getActualMrp()),
                     item.getBatchId()
             );

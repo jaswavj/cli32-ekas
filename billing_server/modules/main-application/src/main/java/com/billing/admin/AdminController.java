@@ -42,6 +42,11 @@ public class AdminController {
         return ok(adminService.users());
     }
 
+    @GetMapping("/loyalty-customers")
+    public ResponseDO loyaltyCustomers(@RequestParam(required = false) String term) {
+        return ok(adminService.loyaltyCustomers(term));
+    }
+
     @GetMapping("/bills")
     public ResponseDO bills(@RequestParam String from,
                             @RequestParam String to,

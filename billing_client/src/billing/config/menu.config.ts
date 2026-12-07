@@ -192,6 +192,7 @@ export const billingMenuConfig: MenuItemConfig[] = [
       { id: 'cancel-bill-report', name: 'Cancel Bill Reports', url: routerPathNames.admin.cancelBillReport, icon: 'fas fa-ban' },
       { id: 'payment-type-change-report', name: 'Payment Type Change Report', url: routerPathNames.admin.paymentTypeChangeReport, icon: 'fas fa-file-alt' },
       { id: 'exchange-report', name: 'Exchange & Return Report', url: routerPathNames.admin.exchangeReport, icon: 'fas fa-undo' },
+      { id: 'loyalty-points', name: 'Loyalty Points', url: routerPathNames.admin.loyaltyPoints, icon: 'fas fa-gift' },
     ],
   },
   {

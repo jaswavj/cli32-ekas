@@ -15,6 +15,8 @@ const empty = {
   barcodePerRow: 1,
   barcodeWidthMm: 50,
   barcodeHeightMm: 30,
+  loyaltyEnabled: 0,
+  loyaltyPercent: 0,
 };
 
 const CompanyDetailsPage: React.FC = () => {
@@ -41,6 +43,10 @@ const CompanyDetailsPage: React.FC = () => {
       toast.warning('GSTIN must be 15 characters');
       return;
     }
+    if (form.loyaltyEnabled && !(Number(form.loyaltyPercent) > 0)) {
+      toast.warning('Enter loyalty % from the bill');
+      return;
+    }
     setBusy(true);
     try {
       await adminApi.saveCompany({
@@ -54,6 +60,8 @@ const CompanyDetailsPage: React.FC = () => {
         barcodePerRow: Number(form.barcodePerRow) || 1,
         barcodeWidthMm: Number(form.barcodeWidthMm) || 50,
         barcodeHeightMm: Number(form.barcodeHeightMm) || 30,
+        loyaltyEnabled: form.loyaltyEnabled ? 1 : 0,
+        loyaltyPercent: Number(form.loyaltyPercent) || 0,
       });
       toast.success('Company details saved');
     } catch (err) {
@@ -105,6 +113,32 @@ const CompanyDetailsPage: React.FC = () => {
             <input className="mst-inp" value={form.barcodePrinter} onChange={(e) => setForm({ ...form, barcodePrinter: e.target.value })} placeholder="Windows printer name" />
             <div className="mst-note">Used for product barcode labels. The printer cuts when the last label ends.</div>
           </div>
+          <div className="mst-fg">
+            <label className="mst-check">
+              <input
+                type="checkbox"
+                checked={!!form.loyaltyEnabled}
+                onChange={(e) => setForm({ ...form, loyaltyEnabled: e.target.checked ? 1 : 0, loyaltyPercent: e.target.checked ? form.loyaltyPercent : 0 })}
+              />
+              Loyalty Point
+            </label>
+            <div className="mst-note">If checked, selected customers earn a % of each bill as loyalty points.</div>
+          </div>
+          {!!form.loyaltyEnabled && (
+            <div className="mst-fg">
+              <label>Loyalty % from the bill <span className="req">*</span></label>
+              <input
+                className="mst-inp"
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                value={form.loyaltyPercent}
+                onChange={(e) => setForm({ ...form, loyaltyPercent: e.target.value === '' ? 0 : Number(e.target.value) })}
+              />
+              <div className="mst-note">Example: 2 means ₹2 loyalty on a ₹100 bill. Points can be used as discount on the next bill.</div>
+            </div>
+          )}
           <div className="usr-barcode-layout">
             <div className="mst-fg">
               <label>Labels per row</label>

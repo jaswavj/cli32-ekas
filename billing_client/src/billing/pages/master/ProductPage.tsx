@@ -9,10 +9,12 @@ type Unit = { id: number; name: string; convertionUnit?: string; convertionCalcu
 type Product = {
   id: number;
   name: string;
+  tamilName: string;
   code: string;
   categoryName: string;
   brandName: string;
   mrp: number;
+  wholesaleRate: number;
   actualMrp: number;
   stock: number;
   cost: number;
@@ -32,12 +34,14 @@ const emptyForm = {
   categoryId: '',
   brandId: '',
   name: '',
+  tamilName: '',
   code: '',
   hsn: '',
   unitId: '',
   stock: '0',
   cost: '',
   mrp: '',
+  wholesaleRate: '',
   actualMrp: '',
   commission: '0.00',
   discType: '0',
@@ -108,6 +112,7 @@ const ProductPage: React.FC = () => {
         await masterApi.saveProduct({
           id: form.id || undefined,
           name: form.name.trim(),
+          tamilName: form.tamilName.trim(),
           code: form.code,
           categoryId: Number(form.categoryId),
           brandId: Number(form.brandId),
@@ -116,6 +121,7 @@ const ProductPage: React.FC = () => {
           stock: Number(form.stock || 0),
           cost: Number(form.cost),
           mrp: Number(form.mrp),
+          wholesaleRate: Number(form.wholesaleRate === '' ? form.mrp : form.wholesaleRate),
           actualMrp: Number(form.actualMrp),
           commission: Number(form.commission || 0),
           discType: Number(form.discType),
@@ -135,7 +141,7 @@ const ProductPage: React.FC = () => {
   };
 
   const filtered = rows.filter((r) =>
-    [r.name, r.code, r.categoryName, r.brandName].join(' ').toLowerCase().includes(search.toLowerCase())
+    [r.name, r.tamilName, r.code, r.categoryName, r.brandName].join(' ').toLowerCase().includes(search.toLowerCase())
   );
 
   return (
@@ -143,7 +149,7 @@ const ProductPage: React.FC = () => {
       <h2 className="mst-title">
         <i className="fas fa-cube" /> {heads.head3}
       </h2>
-      <div className="mst-grid mst-grid-wide">
+      <div className="mst-stack">
         <div className="mst-card">
           <div className="mst-card-h">
             {form.id ? `Edit ${heads.head3}` : `Add New ${heads.head3}`}
@@ -179,6 +185,15 @@ const ProductPage: React.FC = () => {
                 }}
               />
             </div>
+            <div className="mst-fg span-2">
+              <label>Product Name in Tamil</label>
+              <input
+                className="mst-inp"
+                value={form.tamilName}
+                onChange={(e) => setForm({ ...form, tamilName: e.target.value })}
+                placeholder="தமிழ் பெயர்"
+              />
+            </div>
             <div className="mst-fg">
               <label>{heads.head3} Code</label>
               <input className="mst-inp" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
@@ -197,8 +212,12 @@ const ProductPage: React.FC = () => {
               <input className="mst-inp" type="number" step="0.001" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
             </div>
             <div className="mst-fg">
-              <label>Selling Price <span className="req">*</span></label>
+              <label>Selling Price (Retail price) <span className="req">*</span></label>
               <input className="mst-inp" type="number" step="0.001" value={form.mrp} onChange={(e) => setForm({ ...form, mrp: e.target.value })} />
+            </div>
+            <div className="mst-fg">
+              <label>Wholesale Rate</label>
+              <input className="mst-inp" type="number" step="0.001" value={form.wholesaleRate} onChange={(e) => setForm({ ...form, wholesaleRate: e.target.value })} />
             </div>
             <div className="mst-fg">
               <label>MRP <span className="req">*</span></label>
@@ -307,7 +326,9 @@ const ProductPage: React.FC = () => {
                   <th className="mst-col-idx">#</th>
                   <th className="mst-col-act">Action</th>
                   <th>Name</th>
-                  <th className="num mst-col-num">Selling</th>
+                  <th>Tamil Name</th>
+                  <th className="num mst-col-num">Retail</th>
+                  <th className="num mst-col-num">WS</th>
                   <th className="num mst-col-num">MRP</th>
                 </tr>
               </thead>
@@ -325,12 +346,14 @@ const ProductPage: React.FC = () => {
                             categoryId: String(row.categoryId || ''),
                             brandId: String(row.brandId || ''),
                             name: row.name,
+                            tamilName: row.tamilName || '',
                             code: row.code || '',
                             hsn: row.hsn || '',
                             unitId: String(row.unitId || ''),
                             stock: String(row.stock ?? 0),
                             cost: String(row.cost ?? ''),
                             mrp: String(row.mrp ?? ''),
+                            wholesaleRate: String(row.wholesaleRate ?? ''),
                             actualMrp: String(row.actualMrp ?? row.mrp ?? ''),
                             commission: String(row.commission ?? 0),
                             discType: String(row.discType ?? 0),
@@ -345,7 +368,9 @@ const ProductPage: React.FC = () => {
                       </button>
                     </td>
                     <td title={row.name}>{row.name}</td>
+                    <td title={row.tamilName || ''}>{row.tamilName || '—'}</td>
                     <td className="num">{Number(row.mrp || 0).toFixed(2)}</td>
+                    <td className="num">{Number(row.wholesaleRate || 0).toFixed(2)}</td>
                     <td className="num">{Number(row.actualMrp || 0).toFixed(2)}</td>
                   </tr>
                 ))}
