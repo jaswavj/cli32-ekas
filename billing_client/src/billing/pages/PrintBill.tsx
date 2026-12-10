@@ -10,6 +10,7 @@ const hasVal = (v?: string) => !!v && v !== '-';
 
 type Line = {
   name: string;
+  tamilName?: string;
   categoryName?: string;
   hsn?: string;
   unitName?: string;
@@ -127,7 +128,7 @@ const PrintBill: React.FC = () => {
           <div className="th-dash" />
           {calc.items.map((item, i) => (
             <div className="th-item" key={i}>
-              <div className="th-bold th-small">{item.name}{item.gst > 0 ? ` (${item.gst}%)` : ''}</div>
+              <div className="th-bold th-small">{item.tamilName || item.name}{item.gst > 0 ? ` (${item.gst}%)` : ''}</div>
               <div className="th-nums th-small">
                 <span>{item.qty}</span>
                 <span>{money(item.mrp || item.price)}</span>

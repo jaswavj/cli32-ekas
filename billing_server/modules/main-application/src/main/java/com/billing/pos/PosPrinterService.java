@@ -9,10 +9,16 @@ import org.springframework.stereotype.Service;
 
 import javax.print.Doc;
 import javax.print.DocFlavor;
-import javax.print.DocPrintJob;
 import javax.print.PrintService;
 import javax.print.PrintServiceLookup;
 import javax.print.SimpleDoc;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileWriter;
@@ -287,9 +293,32 @@ public class PosPrinterService {
     }
 
     private Totals writeItems(ByteArrayOutputStream out, PrintBillData bill, int width) {
-        StringBuilder sb = new StringBuilder();
-        Totals totals = appendItems(sb, bill, width);
-        write(out, sb.toString());
+        Totals totals = new Totals();
+        totals.extra = n(bill.getExtraDiscount());
+        if (bill.getItems() == null) {
+            return totals;
+        }
+        for (PrintBillData.PrintLineData item : bill.getItems()) {
+            addItemTotals(totals, item);
+            String display = itemDisplayName(item);
+            if (needsRaster(display)) {
+                if (!writeRasterText(out, display, width)) {
+                    String english = nz(item.getName());
+                    int gstPer = item.getGst() == null ? 0 : item.getGst();
+                    if (gstPer > 0) {
+                        english = english + " (" + gstPer + "%)";
+                    }
+                    write(out, wrapName(english, width));
+                }
+            } else {
+                write(out, wrapName(display, width));
+            }
+            write(out, itemNumbers(item, width));
+            if (n(item.getDiscount()) > 0) {
+                write(out, padLeft("Disc: -" + DF.format(n(item.getDiscount())), width) + "\n");
+            }
+        }
+        totals.finalPaid = totals.amount - totals.extra;
         return totals;
     }
 
@@ -300,31 +329,18 @@ public class PosPrinterService {
             return totals;
         }
         for (PrintBillData.PrintLineData item : bill.getItems()) {
-            double qty = n(item.getQty());
-            double price = n(item.getPrice());
-            double disc = n(item.getDiscount());
-            double total = n(item.getTotal());
-            int gstPer = item.getGst() == null ? 0 : item.getGst();
-            double taxable = total / (1 + (gstPer / 100.0));
-            double gstAmt = total - taxable;
-            totals.qty += qty;
-            totals.amount += total;
-            totals.discount += disc;
-            totals.gst += gstAmt;
-            totals.taxable.merge(gstPer, taxable, Double::sum);
-            totals.cgst.merge(gstPer, gstAmt / 2, Double::sum);
-            totals.sgst.merge(gstPer, gstAmt / 2, Double::sum);
+            addItemTotals(totals, item);
             sb.append(itemRow(
-                    printName(item),
+                    itemDisplayName(item),
                     qtyStr(item.getQty()),
-                    DF.format(n(item.getMrp()) > 0 ? n(item.getMrp()) : price),
-                    DF.format(price),
-                    DF.format(total),
-                    gstPer,
+                    DF.format(n(item.getMrp()) > 0 ? n(item.getMrp()) : n(item.getPrice())),
+                    DF.format(n(item.getPrice())),
+                    DF.format(n(item.getTotal())),
+                    item.getGst() == null ? 0 : item.getGst(),
                     width
             ));
-            if (disc > 0) {
-                sb.append(padLeft("Disc: -" + DF.format(disc), width)).append('\n');
+            if (n(item.getDiscount()) > 0) {
+                sb.append(padLeft("Disc: -" + DF.format(n(item.getDiscount())), width)).append('\n');
             }
         }
         totals.finalPaid = totals.amount - totals.extra;
@@ -366,6 +382,31 @@ public class PosPrinterService {
                 + "\n";
     }
 
+    private void addItemTotals(Totals totals, PrintBillData.PrintLineData item) {
+        double qty = n(item.getQty());
+        double disc = n(item.getDiscount());
+        double total = n(item.getTotal());
+        int gstPer = item.getGst() == null ? 0 : item.getGst();
+        double taxable = total / (1 + (gstPer / 100.0));
+        double gstAmt = total - taxable;
+        totals.qty += qty;
+        totals.amount += total;
+        totals.discount += disc;
+        totals.gst += gstAmt;
+        totals.taxable.merge(gstPer, taxable, Double::sum);
+        totals.cgst.merge(gstPer, gstAmt / 2, Double::sum);
+        totals.sgst.merge(gstPer, gstAmt / 2, Double::sum);
+    }
+
+    private String itemDisplayName(PrintBillData.PrintLineData item) {
+        String display = printName(item);
+        int gstPer = item.getGst() == null ? 0 : item.getGst();
+        if (gstPer > 0) {
+            display = display + " (" + gstPer + "%)";
+        }
+        return display;
+    }
+
     private String printName(PrintBillData.PrintLineData item) {
         String tamil = nz(item.getTamilName()).trim();
         if (!tamil.isEmpty()) {
@@ -374,9 +415,158 @@ public class PosPrinterService {
         return nz(item.getName());
     }
 
+    private String itemNumbers(PrintBillData.PrintLineData item, int width) {
+        int[] cols = numberCols(width);
+        return padLeft(qtyStr(item.getQty()), cols[0])
+                + padLeft(DF.format(n(item.getMrp()) > 0 ? n(item.getMrp()) : n(item.getPrice())), cols[1])
+                + padLeft(DF.format(n(item.getPrice())), cols[2])
+                + padLeft(DF.format(n(item.getTotal())), cols[3])
+                + "\n";
+    }
+
+    private boolean needsRaster(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) > 127) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Cheap ESC/POS printers have no Tamil glyphs. Draw the name with a Windows
+     * Tamil font and send it as a 1-bit raster (GS v 0).
+     */
+    private boolean writeRasterText(ByteArrayOutputStream out, String text, int width) {
+        try {
+            int maxDots = width == WIDTH_58 ? 384 : 576;
+            int fontSize = width == WIDTH_58 ? 18 : 22;
+            Font font = tamilFont(fontSize);
+            if (font.canDisplayUpTo(text) != -1) {
+                return false;
+            }
+            BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g0 = probe.createGraphics();
+            g0.setFont(font);
+            FontMetrics fm = g0.getFontMetrics();
+            List<String> lines = wrapByPixels(text, fm, maxDots - 8);
+            int lineH = Math.max(fm.getHeight(), fontSize + 4);
+            int imgH = Math.max(lineH * lines.size() + 2, lineH);
+            g0.dispose();
+
+            BufferedImage img = new BufferedImage(maxDots, imgH, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, maxDots, imgH);
+            g.setColor(Color.BLACK);
+            g.setFont(font);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+            int y = fm.getAscent() + 1;
+            for (String line : lines) {
+                g.drawString(line, 0, y);
+                y += lineH;
+            }
+            g.dispose();
+            write(out, ALIGN_LEFT);
+            writeRaster(out, img);
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private Font tamilFont(int size) {
+        String[] names = {"Nirmala UI", "Latha", "Vijaya", "Noto Sans Tamil", "Tamil Sangam MN"};
+        String[] available = GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames();
+        for (String want : names) {
+            for (String have : available) {
+                if (have.equalsIgnoreCase(want)) {
+                    return new Font(have, Font.PLAIN, size);
+                }
+            }
+        }
+        return new Font("SansSerif", Font.PLAIN, size);
+    }
+
+    private List<String> wrapByPixels(String text, FontMetrics fm, int maxPx) {
+        List<String> lines = new ArrayList<>();
+        String[] words = text.split(" ");
+        StringBuilder cur = new StringBuilder();
+        for (String word : words) {
+            String trial = cur.length() == 0 ? word : cur + " " + word;
+            if (fm.stringWidth(trial) <= maxPx) {
+                cur.setLength(0);
+                cur.append(trial);
+                continue;
+            }
+            if (cur.length() > 0) {
+                lines.add(cur.toString());
+                cur.setLength(0);
+            }
+            if (fm.stringWidth(word) <= maxPx) {
+                cur.append(word);
+                continue;
+            }
+            StringBuilder chunk = new StringBuilder();
+            for (int i = 0; i < word.length(); ) {
+                int cp = word.codePointAt(i);
+                String next = chunk.toString() + Character.toString(cp);
+                if (chunk.length() > 0 && fm.stringWidth(next) > maxPx) {
+                    lines.add(chunk.toString());
+                    chunk.setLength(0);
+                }
+                chunk.appendCodePoint(cp);
+                i += Character.charCount(cp);
+            }
+            cur.append(chunk);
+        }
+        if (cur.length() > 0) {
+            lines.add(cur.toString());
+        }
+        if (lines.isEmpty()) {
+            lines.add("");
+        }
+        return lines;
+    }
+
+    private void writeRaster(ByteArrayOutputStream out, BufferedImage img) {
+        int w = img.getWidth();
+        int h = img.getHeight();
+        int widthBytes = (w + 7) / 8;
+        byte[] payload = new byte[widthBytes * h];
+        int i = 0;
+        for (int y = 0; y < h; y++) {
+            for (int xb = 0; xb < widthBytes; xb++) {
+                int b = 0;
+                for (int bit = 0; bit < 8; bit++) {
+                    int x = xb * 8 + bit;
+                    if (x >= w) {
+                        continue;
+                    }
+                    int rgb = img.getRGB(x, y);
+                    int lum = ((rgb >> 16) & 255) + ((rgb >> 8) & 255) + (rgb & 255);
+                    if (lum < 420) {
+                        b |= 0x80 >> bit;
+                    }
+                }
+                payload[i++] = (byte) b;
+            }
+        }
+        write(out, new byte[]{
+                0x1D, 0x76, 0x30, 0x00,
+                (byte) (widthBytes & 0xFF), (byte) ((widthBytes >> 8) & 0xFF),
+                (byte) (h & 0xFF), (byte) ((h >> 8) & 0xFF)
+        });
+        write(out, payload);
+    }
+
     private String itemRow(String name, String qty, String mrp, String rate, String amt, int gstPer, int width) {
         String display = name == null ? "" : name;
-        if (gstPer > 0) {
+        if (gstPer > 0 && !display.contains("(" + gstPer + "%)")) {
             display = display + " (" + gstPer + "%)";
         }
         int[] cols = numberCols(width);
