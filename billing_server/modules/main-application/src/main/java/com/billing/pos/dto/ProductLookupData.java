@@ -17,4 +17,5 @@ public class ProductLookupData {
     private Double commission;
     private String convertionUnit;
     private Double stock;
+    private Double cost;
 }

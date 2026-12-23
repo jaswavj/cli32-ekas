@@ -20,6 +20,7 @@ type Product = {
   convertionUnit: string;
   commission: number;
   stock: number;
+  cost: number;
 };
 
 type RateKind = 'retail' | 'wholesale' | 'mrp';
@@ -771,6 +772,11 @@ const BillingPage: React.FC = () => {
           <div className="pos-fg" style={{ flex: 0.9, minWidth: 88 }}>
             <span className="pos-lbl">Price</span>
             <input className="pos-inp" value={price} onChange={(e) => setPrice(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addProduct()} />
+            {pending && (
+              <span className="pos-stock" style={{ background: '#e0e7ff', color: '#3730a3' }}>
+                Cost: {Number(pending.cost || 0).toFixed(2)}
+              </span>
+            )}
           </div>
           <button className="pos-btn" type="button" onClick={addProduct}>ADD</button>
           <button className="pos-btn pos-btn-outline" type="button" onClick={openHolds}>HOLD LIST</button>

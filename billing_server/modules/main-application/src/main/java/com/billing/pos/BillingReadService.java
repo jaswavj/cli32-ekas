@@ -371,6 +371,7 @@ public class BillingReadService {
 
     private String productLookupSql(String where) {
         return "SELECT a.id, a.code, a.name, b.mrp AS selected_mrp, IFNULL(b.wholesale_rate, 0) AS wholesale_rate, IFNULL(b.actual_mrp, 0) AS actual_mrp, " +
+                "IFNULL(b.cost, 0) AS cost, " +
                 "ROUND(CASE WHEN b.disc_type = 1 THEN b.discount " +
                 "WHEN b.disc_type = 2 THEN (b.mrp * b.discount) / 100 ELSE 0 END, 2) AS discount_amount, " +
                 "b.id AS batch_id, a.unit_id, IFNULL(u.name,'') AS unit_name, IFNULL(b.commission,0) AS commission, " +
@@ -393,6 +394,7 @@ public class BillingReadService {
         data.setUnitName(rs.getString("unit_name"));
         data.setCommission(rs.getDouble("commission"));
         data.setConvertionUnit(rs.getString("convertion_unit"));
+        data.setCost(rs.getDouble("cost"));
         return data;
     }
 
